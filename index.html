@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Basal</title>
+  <meta name="theme-color" content="#fbf6f3">
+  <meta name="description" content="Basal temperature and cycle log with ovulation prediction. Data stays on this device.">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./assets/icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./assets/icons/icon-192.png">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <button class="icon-btn" id="backBtn" hidden aria-label="Back">←</button>
+    <div class="title">
+      <h1 id="viewTitle">Basal</h1>
+      <p id="cycleLine" class="sub"></p>
+    </div>
+    <button class="icon-btn" id="settingsBtn" aria-label="Settings and data">⚙</button>
+  </header>
+
+  <main>
+    <!-- HOME -->
+    <section id="view-home" class="view">
+      <div class="card calendar">
+        <div class="cal-head">
+          <button class="icon-btn" id="prevMonth" aria-label="Previous month">‹</button>
+          <h2 id="monthLabel"></h2>
+          <button class="icon-btn" id="nextMonth" aria-label="Next month">›</button>
+        </div>
+        <div class="cal-dow"><span>S</span><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span></div>
+        <div class="cal-grid" id="calGrid"></div>
+        <div class="legend">
+          <span><i class="lg period"></i>Period</span>
+          <span><i class="lg predicted"></i>Expected</span>
+          <span><i class="lg fertile"></i>Fertile</span>
+          <span><i class="lg ovul"></i>Ovulation</span>
+        </div>
+      </div>
+
+      <button class="primary big" id="takeTempBtn">🌡 Take temperature</button>
+      <div class="row">
+        <button class="secondary" id="periodBtn">Period started</button>
+        <button class="secondary" id="graphBtn">📈 Graph</button>
+      </div>
+      <button class="secondary wide" id="insightsBtn">Ovulation insights</button>
+    </section>
+
+    <!-- GRAPH -->
+    <section id="view-graph" class="view" hidden>
+      <div class="card">
+        <div class="cal-head">
+          <button class="icon-btn" id="prevCycle" aria-label="Previous cycle">‹</button>
+          <h2 id="graphLabel"></h2>
+          <button class="icon-btn" id="nextCycle" aria-label="Next cycle">›</button>
+        </div>
+        <div id="chart"></div>
+        <p class="note" id="graphNote"></p>
+      </div>
+      <h3 class="list-title">Readings</h3>
+      <ul class="readings" id="readingList"></ul>
+    </section>
+
+    <!-- INSIGHTS -->
+    <section id="view-insights" class="view" hidden>
+      <div id="insights"></div>
+    </section>
+  </main>
+
+  <!-- Temperature entry -->
+  <dialog id="tempDialog">
+    <form method="dialog" id="tempForm">
+      <h2 id="tempTitle">Log temperature</h2>
+      <label class="temp-input">
+        <input id="tempValue" type="number" inputmode="decimal" step="0.1" min="93" max="106" placeholder="97.6" required>
+        <span>°F</span>
+      </label>
+      <div class="row">
+        <label class="field">Date<input id="tempDate" type="date" required></label>
+        <label class="field">Time<input id="tempTime" type="time" required></label>
+      </div>
+      <p class="error" id="tempError"></p>
+      <div class="row">
+        <button type="button" class="danger" id="tempDelete" hidden>Delete</button>
+        <button type="button" class="secondary" id="tempCancel">Cancel</button>
+        <button type="submit" class="primary" id="tempSave">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Day details -->
+  <dialog id="dayDialog">
+    <div>
+      <h2 id="dayTitle"></h2>
+      <p class="sub" id="daySub"></p>
+      <ul class="readings" id="dayReadings"></ul>
+      <div class="stack" id="dayActions"></div>
+      <button class="secondary wide" id="dayClose">Close</button>
+    </div>
+  </dialog>
+
+  <!-- Settings / data -->
+  <dialog id="settingsDialog">
+    <div>
+      <h2>Data</h2>
+      <p class="sub">Everything is stored only on this phone, inside this app. Export a backup now and then — clearing site data or uninstalling deletes it.</p>
+      <div class="stack">
+        <button class="secondary" id="exportBtn">Export backup (.json)</button>
+        <button class="secondary" id="csvBtn">Export temperatures (.csv)</button>
+        <label class="secondary file-btn">Import backup…<input type="file" id="importFile" accept="application/json,.json" hidden></label>
+        <button class="danger" id="wipeBtn">Delete all data</button>
+      </div>
+      <h2>About</h2>
+      <p class="sub">Basal logs waking temperature and period dates, detects the post-ovulation temperature rise (“3 over 6” rule), and compares a standard calendar prediction with her own history. It is a tracking aid, not medical advice, and not a method of contraception.</p>
+      <p class="sub" id="versionLine"></p>
+      <button class="secondary wide" id="settingsClose">Close</button>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast" hidden></div>
+  <div class="update-bar" id="updateBar" hidden>
+    <span>Update available</span>
+    <button class="secondary" id="updateLater">Later</button>
+    <button class="primary" id="updateNow">Update</button>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
