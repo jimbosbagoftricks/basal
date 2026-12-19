@@ -1,6 +1,6 @@
 import { analyze, today, ymd, addDays, diffDays, inPeriod, sortedPeriods, DEFAULT_LUTEAL } from "./cycle.js";
 
-const VERSION = "0.1.0";
+const VERSION = "0.2.0";
 const KEY = "basal-data-v1";
 const $ = (id) => document.getElementById(id);
 
@@ -272,27 +272,27 @@ function renderGraph() {
   // period shading
   for (let i = 0; i < days; i++) {
     const d = addDays(start, i);
-    if (inPeriod(data.periods, d)) s += `<rect x="${L + i * colW}" y="${T}" width="${colW}" height="${H - T - B}" fill="#f6d6e0" opacity=".6"/>`;
+    if (inPeriod(data.periods, d)) s += `<rect x="${L + i * colW}" y="${T}" width="${colW}" height="${H - T - B}" class="c-period"/>`;
   }
   // grid
   const step = hi - lo > 2.4 ? 0.5 : 0.2;
   for (let g = Math.ceil(lo / step) * step; g <= hi + 1e-9; g += step) {
-    s += `<line x1="${L}" x2="${W - R}" y1="${y(g)}" y2="${y(g)}" stroke="#ece3df"/>`;
-    s += `<text x="${L - 4}" y="${y(g) + 3}" font-size="9" text-anchor="end" fill="#7a6f7f">${g.toFixed(1)}</text>`;
+    s += `<line x1="${L}" x2="${W - R}" y1="${y(g)}" y2="${y(g)}" class="c-grid"/>`;
+    s += `<text x="${L - 4}" y="${y(g) + 3}" text-anchor="end" class="c-axis">${g.toFixed(1)}</text>`;
   }
-  for (let i = 0; i < days; i += 7) s += `<text x="${L + (i + 0.5) * colW}" y="${H - 8}" font-size="9" text-anchor="middle" fill="#7a6f7f">${A.cycles.length ? "CD" + (i + 1) : short(addDays(start, i))}</text>`;
+  for (let i = 0; i < days; i += 7) s += `<text x="${L + (i + 0.5) * colW}" y="${H - 8}" text-anchor="middle" class="c-axis">${A.cycles.length ? "CD" + (i + 1) : short(addDays(start, i))}</text>`;
   // coverline + ovulation
   if (cyc && cyc.shift) {
     const sh = cyc.shift;
-    s += `<line x1="${L}" x2="${W - R}" y1="${y(sh.coverline)}" y2="${y(sh.coverline)}" stroke="#1f8a7d" stroke-dasharray="4 3"/>`;
+    s += `<line x1="${L}" x2="${W - R}" y1="${y(sh.coverline)}" y2="${y(sh.coverline)}" class="c-cover"/>`;
     const ox = x(sh.ovulationDay) + colW / 2;
-    s += `<line x1="${ox}" x2="${ox}" y1="${T}" y2="${H - B}" stroke="#1f8a7d" stroke-width="1.5"/>`;
-    s += `<text x="${ox + 3}" y="${T + 9}" font-size="9" fill="#1f8a7d">ovulation</text>`;
+    s += `<line x1="${ox}" x2="${ox}" y1="${T}" y2="${H - B}" class="c-ov"/>`;
+    s += `<text x="${ox + 3}" y="${T + 9}" class="c-ov-label">ovulation</text>`;
   }
   // line + points
   if (pts.length) {
-    s += `<polyline fill="none" stroke="#6b4fa0" stroke-width="2" stroke-linejoin="round" points="${pts.map((p) => `${x(p.day)},${y(p.f)}`).join(" ")}"/>`;
-    for (const p of pts) s += `<circle cx="${x(p.day)}" cy="${y(p.f)}" r="3.2" fill="#fff" stroke="#6b4fa0" stroke-width="2"/>`;
+    s += `<polyline class="c-line" points="${pts.map((p) => `${x(p.day)},${y(p.f)}`).join(" ")}"/>`;
+    for (const p of pts) s += `<circle cx="${x(p.day)}" cy="${y(p.f)}" r="3.2" class="c-pt"/>`;
   }
   s += `</svg>`;
   $("chart").innerHTML = s;
@@ -347,6 +347,23 @@ function renderInsights() {
     <p class="note">Ovulation is detected when 3 waking temps in a row rise above the highest of the 6 before (the coverline), the third by at least 0.2 °F. Missed mornings, illness, alcohol, poor sleep or a different wake time can hide or fake a rise.</p></div>`;
   el.innerHTML = html;
 }
+
+// ---------- theme ----------
+const THEME_KEY = "basal-theme";
+function applyTheme(t) {
+  if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
+  else delete document.documentElement.dataset.theme;
+  for (const b of document.querySelectorAll("#themeSeg button")) b.setAttribute("aria-pressed", String(b.dataset.theme === (t || "system")));
+  // status bar color follows the actual background
+  requestAnimationFrame(() => document.querySelector('meta[name="theme-color"]').content = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim());
+}
+for (const b of document.querySelectorAll("#themeSeg button")) b.onclick = () => {
+  const t = b.dataset.theme;
+  if (t === "system") localStorage.removeItem(THEME_KEY); else localStorage.setItem(THEME_KEY, t);
+  applyTheme(t);
+};
+applyTheme(localStorage.getItem(THEME_KEY) || "system");
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applyTheme(localStorage.getItem(THEME_KEY) || "system"));
 
 // ---------- settings / data ----------
 $("settingsBtn").onclick = () => { $("versionLine").textContent = `Version ${VERSION} · ${data.temps.length} readings · ${data.periods.length} periods`; $("settingsDialog").showModal(); };

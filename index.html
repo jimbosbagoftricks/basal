@@ -10,6 +10,10 @@
   <link rel="icon" href="./assets/icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./assets/icons/icon-192.png">
   <link rel="stylesheet" href="./styles.css">
+  <script>
+    // apply a saved Light/Dark choice before first paint (no flash)
+    try { const t = localStorage.getItem("basal-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch {}
+  </script>
 </head>
 <body>
   <header class="topbar">
@@ -104,6 +108,12 @@
   <!-- Settings / data -->
   <dialog id="settingsDialog">
     <div>
+      <h2>Appearance</h2>
+      <div class="seg" id="themeSeg" role="group" aria-label="Theme">
+        <button type="button" data-theme="system">System</button>
+        <button type="button" data-theme="light">Light</button>
+        <button type="button" data-theme="dark">Dark</button>
+      </div>
       <h2>Data</h2>
       <p class="sub">Everything is stored only on this phone, inside this app. Export a backup now and then — clearing site data or uninstalling deletes it.</p>
       <div class="stack">
