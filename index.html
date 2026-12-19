@@ -114,8 +114,22 @@
         <button type="button" data-theme="light">Light</button>
         <button type="button" data-theme="dark">Dark</button>
       </div>
+      <h2>Cloud backup</h2>
+      <p class="sub" id="bkStatus"></p>
+      <div id="bkConnect" class="stack">
+        <input id="bkLink" class="text-input" type="url" placeholder="Paste backup link" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <button class="primary" id="bkSave">Connect</button>
+      </div>
+      <div id="bkActions" class="stack" hidden>
+        <div class="row">
+          <button class="secondary" id="bkNow">Back up now</button>
+          <button class="secondary" id="bkRestore">Restore</button>
+        </div>
+        <button class="danger" id="bkForce" hidden>Overwrite backup with this phone</button>
+        <button class="secondary" id="bkDisconnect">Disconnect</button>
+      </div>
       <h2>Data</h2>
-      <p class="sub">Everything is stored only on this phone, inside this app. Export a backup now and then — clearing site data or uninstalling deletes it.</p>
+      <p class="sub">The working copy lives on this phone. Clearing site data or uninstalling deletes it, so keep the cloud backup connected or export a file now and then.</p>
       <div class="stack">
         <button class="secondary" id="exportBtn">Export backup (.json)</button>
         <button class="secondary" id="csvBtn">Export temperatures (.csv)</button>

@@ -1,6 +1,6 @@
 import { analyze, today, ymd, addDays, diffDays, inPeriod, sortedPeriods, DEFAULT_LUTEAL } from "./cycle.js";
 
-const VERSION = "0.2.0";
+const VERSION = "0.3.0";
 const KEY = "basal-data-v1";
 const $ = (id) => document.getElementById(id);
 
@@ -16,6 +16,7 @@ let data = load();
 function save() {
   localStorage.setItem(KEY, JSON.stringify(data));
   render();
+  dataChanged();
 }
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
@@ -366,7 +367,7 @@ applyTheme(localStorage.getItem(THEME_KEY) || "system");
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applyTheme(localStorage.getItem(THEME_KEY) || "system"));
 
 // ---------- settings / data ----------
-$("settingsBtn").onclick = () => { $("versionLine").textContent = `Version ${VERSION} · ${data.temps.length} readings · ${data.periods.length} periods`; $("settingsDialog").showModal(); };
+$("settingsBtn").onclick = () => { $("versionLine").textContent = `Version ${VERSION} · ${data.temps.length} readings · ${data.periods.length} periods`; renderBackup(); $("settingsDialog").showModal(); };
 $("settingsClose").onclick = () => $("settingsDialog").close();
 async function download(name, text, type) {
   const file = new File([text], name, { type });
@@ -406,9 +407,130 @@ function render() {
   if (view === "graph") renderGraph();
   if (view === "insights") renderInsights();
 }
+// ---------- cloud backup (Google Apps Script web app in the family Drive) ----------
+// After every change the full data set is POSTed to the backup link. The script keeps the
+// latest copy plus readable Temperatures / Periods tabs, and refuses a backup that would wipe
+// or sharply shrink what it holds (reported here as "paused").
+const BK_KEY = "basal-backup";
+let bk = (() => { try { return JSON.parse(localStorage.getItem(BK_KEY)) || {}; } catch { return {}; } })();
+const saveBk = () => localStorage.setItem(BK_KEY, JSON.stringify(bk));
+const LINK_RE = /^https:\/\/script\.google\.com\/(a\/macros\/[^/]+|macros)\/s\/[\w-]+\/exec\?key=[\w-]+$/;
+let syncing = false, syncTimer = null;
+
+function dataChanged() {
+  if (!bk.url) return;
+  bk.dirty = true; saveBk();
+  clearTimeout(syncTimer); syncTimer = setTimeout(() => sync(), 1500);
+}
+
+async function callBackup(method, body, query = "") {
+  const res = await fetch(bk.url + query, method === "POST"
+    ? { method, headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(body) } // simple request: no CORS preflight
+    : { method });
+  return res.json();
+}
+
+async function sync(force = false) {
+  if (!bk.url || syncing) return;
+  // never push an empty phone over a backup unless explicitly forced
+  if (!force && data.temps.length + data.periods.length === 0) return;
+  syncing = true; renderBackup("Backing up…");
+  try {
+    const j = await callBackup("POST", { action: "backup", force, data });
+    if (j.ok) { bk.lastOk = new Date().toISOString(); bk.dirty = false; bk.paused = null; bk.err = null; }
+    else if (j.reason === "shrink") bk.paused = j.message;
+    else bk.err = j.message || j.reason;
+  } catch {
+    bk.err = navigator.onLine ? "couldn't reach Google" : "offline, will retry";
+  }
+  syncing = false; saveBk(); renderBackup();
+}
+
+function syncIfStale() {
+  if (!bk.url) return;
+  const age = bk.lastOk ? Date.now() - Date.parse(bk.lastOk) : Infinity;
+  if (bk.dirty || age > 12 * 3600e3) sync();
+}
+
+function ago(iso) {
+  const m = Math.round((Date.now() - Date.parse(iso)) / 60000);
+  if (m < 1) return "just now";
+  if (m < 60) return `${m} min ago`;
+  if (m < 48 * 60) return `${Math.round(m / 60)} h ago`;
+  return `${Math.round(m / 1440)} days ago`;
+}
+
+function renderBackup(busy) {
+  const connected = !!bk.url;
+  $("bkConnect").hidden = connected;
+  $("bkActions").hidden = !connected;
+  $("bkForce").hidden = !bk.paused;
+  let st;
+  if (!connected) st = "Not connected. The data is only on this phone.";
+  else if (busy) st = busy;
+  else if (bk.paused) st = `⚠ Backup paused: ${bk.paused} If this phone was reset or replaced, tap Restore. If the deletions were on purpose, tap Overwrite.`;
+  else if (bk.err) st = `⚠ Last attempt failed (${bk.err}).${bk.lastOk ? ` Last good backup ${ago(bk.lastOk)}.` : ""}`;
+  else if (bk.lastOk) st = `✓ Backed up ${ago(bk.lastOk)}${bk.dirty ? " · changes pending" : ""}. Backs up automatically after every change.`;
+  else st = "Connected. Waiting for the first backup.";
+  $("bkStatus").textContent = st;
+}
+
+async function connect(link) {
+  link = link.trim();
+  if (!LINK_RE.test(link)) { toast("That doesn't look like a Basal backup link"); return; }
+  renderBackup("Checking link…");
+  try {
+    const prev = bk.url; bk.url = link;
+    const j = await callBackup("GET", null, "&action=status");
+    if (!j.ok) { bk.url = prev; renderBackup(); toast(j.message || "Backup link rejected"); return; }
+    bk = { url: link, dirty: true }; saveBk();
+    const stored = j.meta.temps + j.meta.periods, here = data.temps.length + data.periods.length;
+    if (stored > here && confirm(`The backup holds ${j.meta.temps} readings and ${j.meta.periods} periods, more than this phone has. Restore them to this phone?`)) await restore(true);
+    else await sync();
+    toast("Cloud backup connected");
+  } catch {
+    renderBackup(); toast("Couldn't reach the backup. Check the connection and try again.");
+  }
+}
+
+async function restore(skipConfirm = false) {
+  renderBackup("Fetching backup…");
+  try {
+    const j = await callBackup("GET", null, "&action=restore");
+    if (!j.ok) { renderBackup(); toast(j.message || "Nothing to restore"); return; }
+    const { temps, periods } = j.data;
+    if (!skipConfirm && !confirm(`Replace the data on this phone with the backup from ${j.meta.lastBackup ? ago(j.meta.lastBackup) : "the cloud"} (${temps.length} readings, ${periods.length} periods)?`)) { renderBackup(); return; }
+    data = { temps, periods };
+    localStorage.setItem(KEY, JSON.stringify(data));
+    bk.dirty = false; bk.paused = null; bk.err = null; bk.lastOk = new Date().toISOString(); saveBk();
+    render(); renderBackup(); toast("Restored from cloud backup");
+  } catch {
+    renderBackup(); toast("Couldn't reach the backup");
+  }
+}
+
+$("bkSave").onclick = () => connect($("bkLink").value);
+$("bkNow").onclick = () => sync();
+$("bkRestore").onclick = () => restore();
+$("bkForce").onclick = () => { if (confirm("Overwrite the cloud backup with exactly what is on this phone now?")) sync(true); };
+$("bkDisconnect").onclick = () => {
+  if (!confirm("Stop backing up this phone? The existing backup stays in Google Drive.")) return;
+  bk = {}; saveBk(); $("bkLink").value = ""; renderBackup();
+};
+
+// A setup link (…/basal/#backup=<link>) connects the phone in one tap. The hash never reaches a server.
+if (location.hash.startsWith("#backup=")) {
+  const link = decodeURIComponent(location.hash.slice(8));
+  history.replaceState(null, "", location.pathname + location.search);
+  setTimeout(() => connect(link), 300);
+}
+
+window.addEventListener("online", syncIfStale);
+
 render();
+syncIfStale();
 // roll over at midnight / when reopened
-document.addEventListener("visibilitychange", () => { if (!document.hidden) render(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { render(); syncIfStale(); } });
 
 // ---------- service worker + update prompt ----------
 if ("serviceWorker" in navigator && location.protocol !== "file:") {

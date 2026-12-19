@@ -3,8 +3,9 @@
 A small offline-first PWA for logging waking (basal) body temperature and period dates, with
 ovulation prediction that learns from the user's own temperature history.
 
-All data lives in the browser's storage on the phone. Nothing is sent anywhere. Use
-⚙ → **Export backup** regularly; uninstalling or clearing site data erases it.
+The working copy lives in the browser's storage on the phone. Optional **cloud backup** sends it
+to a private Google Sheet you own after every change (see below). Without it, use ⚙ → **Export
+backup**: uninstalling or clearing site data erases the phone's copy.
 
 Not medical advice and not a contraception method.
 
@@ -31,6 +32,24 @@ Not medical advice and not a contraception method.
 - Personal prediction = average of (expected period − her mean luteal) and (her mean ovulation cycle
   day), over her last six cycles. If this cycle's rise is already confirmed, the next period date is
   taken from the confirmed ovulation instead.
+
+## Cloud backup (Google Sheet + Apps Script)
+
+`apps-script/Code.gs` is a small web app attached to a Google Sheet. The app POSTs its full data there
+after every change, and also when it's opened if the last backup is over 12 h old. The script keeps
+the latest copy for one-tap **Restore** and rewrites readable **Temperatures** and **Periods** tabs.
+It refuses a backup that would wipe or sharply shrink a backup of 5 or more records (for example from
+a reset phone). The app then shows **Backup paused** with Restore and Overwrite choices. The key is
+generated inside the script's properties. It is never in this repo.
+
+Setup, once:
+1. Open the Sheet → **Extensions → Apps Script**, replace `Code.gs` with this repo's file, then save.
+2. Select `setup` in the function menu and click **Run**, then approve the permissions.
+3. **Deploy → New deployment → Web app**: *Execute as* **Me**, *Who has access* **Anyone**, then click **Deploy**.
+4. Reload the Sheet and choose **Basal → Show backup link**. Open the setup link on the phone in Chrome,
+   or paste the backup link into ⚙ → Cloud backup.
+
+After editing `Code.gs` later, use **Deploy → Manage deployments → Edit → New version** so the link stays the same.
 
 ## Install / publish (same flow as Chakra Flow)
 

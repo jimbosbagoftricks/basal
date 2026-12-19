@@ -206,3 +206,6 @@ table.hist th:first-child, table.hist td:first-child { text-align: left; }
 .seg { display: flex; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 3px; margin: 8px 0 14px; }
 .seg button { flex: 1; border: 0; background: none; padding: 9px; border-radius: 9px; font-weight: 600; color: var(--muted); }
 .seg button[aria-pressed="true"] { background: var(--card); color: var(--ink); box-shadow: 0 1px 3px var(--shadow); }
+.text-input { font: inherit; font-size: .95rem; color: var(--ink); padding: 12px; border-radius: 12px;
+  border: 1px solid var(--line); background: var(--field-bg); width: 100%; }
+#bkStatus { margin: 4px 0 8px; }
