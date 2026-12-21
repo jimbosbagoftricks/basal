@@ -121,7 +121,7 @@ function clean_(d) {
   const re = /^\d{4}-\d{2}-\d{2}/;
   return {
     temps: d.temps.filter(function (t) { return t && re.test(t.ts) && typeof t.f === "number"; })
-      .map(function (t) { return { id: String(t.id), ts: String(t.ts).slice(0, 16), f: Math.round(t.f * 10) / 10 }; }),
+      .map(function (t) { return { id: String(t.id), ts: String(t.ts).slice(0, 16), f: Math.round(t.f * 100) / 100 }; }),
     periods: d.periods.filter(function (p) { return p && re.test(p.start); })
       .map(function (p) { return { start: p.start.slice(0, 10), end: p.end ? String(p.end).slice(0, 10) : null }; }),
   };
@@ -179,7 +179,7 @@ function writeTables_(data) {
     for (let i = 0; i < starts.length; i++) if (starts[i] <= day) start = starts[i];
     return [day, t.ts.slice(11, 16), t.f, start ? dayDiff_(start, day) + 1 : ""];
   });
-  writeTable_(ss.getSheetByName("Temperatures"), ["Date", "Time", "Temp °F", "Cycle day"], tRows, ["yyyy-mm-dd", "@", "0.0", "0"]);
+  writeTable_(ss.getSheetByName("Temperatures"), ["Date", "Time", "Temp °F", "Cycle day"], tRows, ["yyyy-mm-dd", "@", "0.0#", "0"]);
 
   const periods = data.periods.slice().sort(function (a, b) { return a.start < b.start ? -1 : 1; });
   const pRows = periods.map(function (p, i) {

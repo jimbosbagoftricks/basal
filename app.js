@@ -1,6 +1,6 @@
 import { analyze, today, ymd, addDays, diffDays, inPeriod, sortedPeriods, DEFAULT_LUTEAL } from "./cycle.js";
 
-const VERSION = "0.3.0";
+const VERSION = "0.4.0";
 const KEY = "basal-data-v1";
 const $ = (id) => document.getElementById(id);
 
@@ -31,7 +31,8 @@ function fmtTime(ts) {
   const [h, m] = ts.slice(11, 16).split(":").map(Number);
   return new Date(2000, 0, 1, h, m).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
-const f1 = (x) => Number(x).toFixed(1);
+// Temperatures are kept to 0.01 °F; show as entered (97.4 stays 97.4, 97.45 stays 97.45).
+const f1 = (x) => { const s = (Math.round(Number(x) * 100) / 100).toFixed(2); return s.endsWith("0") ? s.slice(0, -1) : s; };
 function toast(msg) {
   const t = $("toast"); t.textContent = msg; t.hidden = false;
   clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), 2200);
@@ -190,8 +191,8 @@ $("tempCancel").onclick = () => $("tempDialog").close();
 $("tempForm").onsubmit = (e) => {
   e.preventDefault();
   const raw = $("tempValue").value.replace(",", ".");
-  const f = Math.round(parseFloat(raw) * 10) / 10;
-  if (!isFinite(f) || f < 93 || f > 106) { $("tempError").textContent = "Enter a temperature between 93.0 and 106.0 °F"; return; }
+  const f = Math.round(parseFloat(raw) * 100) / 100;
+  if (!isFinite(f) || f < 93 || f > 106) { $("tempError").textContent = "Enter a temperature between 93 and 106 °F (up to two decimals)"; return; }
   const ts = `${$("tempDate").value}T${$("tempTime").value}`;
   if (editing) Object.assign(data.temps.find((t) => t.id === editing.id), { f, ts });
   else data.temps.push({ id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()), ts, f });

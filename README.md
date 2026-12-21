@@ -14,7 +14,7 @@ Not medical advice and not a contraception method.
 - **Calendar home**: logged period days, expected period, fertile window, predicted (dashed) and
   temperature-confirmed (solid) ovulation; each day shows its waking temp. Tap a day to add a
   reading, mark a period start or end, or edit or delete readings.
-- **Take temperature**: °F to 0.1°, with date and time defaulting to now.
+- **Take temperature**: °F to 0.01° (hundredths), with date and time defaulting to now.
 - **Period started / ended**: one tap for today; any past day can be marked from the calendar.
 - **Graph**: per-cycle chart by cycle day, with period shading, coverline and estimated ovulation, and
   a list of readings below.

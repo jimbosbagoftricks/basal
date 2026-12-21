@@ -147,7 +147,7 @@ dialog::backdrop { background: var(--backdrop); }
 dialog h2 { font-size: 1.15rem; margin-bottom: 6px; }
 dialog h2 + .sub { margin-bottom: 4px; }
 .temp-input { display: flex; align-items: baseline; justify-content: center; gap: 6px; margin: 14px 0; }
-.temp-input input { font-size: 3rem; width: 5.2ch; text-align: center; border: 0; border-bottom: 3px solid var(--accent);
+.temp-input input { font-size: 3rem; width: 6.2ch; text-align: center; border: 0; border-bottom: 3px solid var(--accent);
   background: none; color: var(--ink); font-weight: 700; padding: 0; }
 .temp-input input:focus { outline: none; }
 .temp-input span { font-size: 1.6rem; color: var(--muted); }

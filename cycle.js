@@ -20,6 +20,8 @@ export function addDays(s, n) {
 }
 const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
 const round1 = (x) => Math.round(x * 10) / 10;
+const round2 = (x) => Math.round(x * 100) / 100;
+const EPS = 1e-9; // readings are 0.01 °F values; guard float noise in comparisons
 
 // ---------- periods ----------
 export function sortedPeriods(periods) {
@@ -70,14 +72,14 @@ export function detectShift(series) {
     if (highs.length < 3) return null;
     if (!highs.slice(0, 3).every((h) => h.f > cover)) continue;
     const confirmed =
-      highs[2].f >= round1(cover + 0.2) || (highs.length >= 4 && highs[3].f > cover);
+      highs[2].f >= cover + 0.2 - EPS || (highs.length >= 4 && highs[3].f > cover);
     if (!confirmed) continue;
-    const confirmIdx = highs[2].f >= round1(cover + 0.2) ? i + 2 : i + 3;
+    const confirmIdx = highs[2].f >= cover + 0.2 - EPS ? i + 2 : i + 3;
     return {
       ovulationDay: addDays(series[i].day, -1),
       firstHighDay: series[i].day,
       confirmedDay: series[confirmIdx].day,
-      coverline: round1(cover),
+      coverline: round2(cover),
     };
   }
   return null;

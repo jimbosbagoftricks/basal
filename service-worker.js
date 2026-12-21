@@ -1,5 +1,5 @@
 // Bump CACHE_NAME on every publish so installed copies show "Update available".
-const CACHE_NAME = "basal-v2026-12-18-3";
+const CACHE_NAME = "basal-v2026-12-21-1";
 
 const APP_SHELL = [
   "./",

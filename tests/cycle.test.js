@@ -76,3 +76,19 @@ test("inPeriod treats an open period as running through today", () => {
   assert.ok(inPeriod(ps, "2026-05-03", "2026-05-04"));
   assert.ok(!inPeriod(ps, "2026-05-06", "2026-05-04"));
 });
+
+test("hundredths: a rise of exactly 0.20 over a 2-decimal coverline confirms", () => {
+  const lows = [97.21, 97.33, 97.18, 97.35, 97.27, 97.30];
+  const highs = [97.41, 97.46, 97.55];
+  const series = [...lows, ...highs].map((f, i) => ({ day: addDays("2026-01-01", i), f }));
+  const s = detectShift(series);
+  assert.equal(s.coverline, 97.35);
+  assert.equal(s.ovulationDay, "2026-01-06");
+  assert.equal(s.confirmedDay, "2026-01-09");
+});
+
+test("hundredths: 0.19 above coverline is not enough without a 4th high", () => {
+  const vals = [97.21, 97.33, 97.18, 97.35, 97.27, 97.30, 97.41, 97.46, 97.54];
+  const series = vals.map((f, i) => ({ day: addDays("2026-01-01", i), f }));
+  assert.equal(detectShift(series), null);
+});
