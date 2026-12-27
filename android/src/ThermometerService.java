@@ -2,6 +2,7 @@ package io.github.jimbosbagoftricks.basal;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
+import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -110,6 +111,8 @@ public final class ThermometerService extends Service {
         if (!permitted(this)) { stopSelf(); return START_NOT_STICKY; }
         startForeground(STATUS_ID, notification(status), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
         BootReceiver.scheduleEvening(this);
+        scheduleTick();
+        if (started && intent != null && TICK.equals(intent.getAction())) { tick(); return START_STICKY; }
         getSystemService(NotificationManager.class).cancel(ALERT_ID);
         if (started && !adapter.isEnabled()) main.post(bluetoothAlert); // evening check, or the app was opened
         if (!started) { started = true; store.event("Listening started"); scan(); }
@@ -118,6 +121,7 @@ public final class ThermometerService extends Service {
 
     @Override public void onDestroy() {
         main.removeCallbacksAndMessages(null);
+        getSystemService(AlarmManager.class).cancel(tickIntent());
         if (session != null) session.close();
         stopScan();
         unregisterReceiver(bluetooth);
@@ -149,6 +153,23 @@ public final class ThermometerService extends Service {
     // ---- scanning ----
     private final Runnable rescan = this::scan;
 
+    /*
+     * Handler delays stop counting while the phone sleeps. Short waits therefore hold a wake lock, and a
+     * regular alarm, which does wake the phone, renews the scan and runs anything that is overdue.
+     */
+    private static final String TICK = "io.github.jimbosbagoftricks.basal.TICK";
+    private PendingIntent tickIntent() {
+        return PendingIntent.getService(this, 2, new Intent(this, ThermometerService.class).setAction(TICK),
+            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+    private void scheduleTick() {
+        getSystemService(AlarmManager.class).setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP,
+            SystemClock.elapsedRealtime() + SCAN_RESTART, tickIntent());
+    }
+    private void tick() {
+        if (session == null && adapter.isEnabled()) { wake.acquire(10_000); scan(); } // Bluetooth off: already warned
+        if (backupDue > 0 && SystemClock.elapsedRealtime() >= backupDue) { main.removeCallbacks(backupRetry); backupRetry.run(); }
+    }
     private void scan() {
         main.removeCallbacks(rescan);
         if (session != null) return;
@@ -162,12 +183,13 @@ public final class ThermometerService extends Service {
         main.removeCallbacks(bluetoothAlert);
         if (scanFailures == 0) clearProblem();
         show("Listening for the thermometer");
-        main.postDelayed(rescan, SCAN_RESTART); // Android demotes scans that run too long
+        wake.acquire(2_000); // let the scan reach the Bluetooth chip, which wakes the phone on a match
     }
     private void bluetoothOff() {
         problem = "Bluetooth is off, so readings won’t be saved automatically.";
         show("Bluetooth is off. Turn it on to catch readings.");
         main.removeCallbacks(bluetoothAlert);
+        wake.acquire(35_000);
         main.postDelayed(bluetoothAlert, 30_000); // not for a quick off and on
     }
     private final Runnable bluetoothAlert = () -> {
@@ -190,6 +212,9 @@ public final class ThermometerService extends Service {
 
     // ---- backup ----
     private final ExecutorService backups = Executors.newSingleThreadExecutor();
+    private long backupDue;
+    private int backupAttempt;
+    private final Runnable backupRetry = () -> { backupDue = 0; backUp(backupAttempt); };
     private void backUp(int attempt) {
         if (backups.isShutdown() || !Backup.configured(store)) return;
         PowerManager.WakeLock lock = ((PowerManager) getSystemService(POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "basal:backup");
@@ -198,7 +223,12 @@ public final class ThermometerService extends Service {
             String error = Backup.send(this);
             main.post(() -> {
                 if (error == null) store.event("Backed up");
-                else if (attempt < BACKUP_RETRY.length) { if (attempt == 0) store.event("Backup waiting (" + error + ")"); main.postDelayed(() -> backUp(attempt + 1), BACKUP_RETRY[attempt]); }
+                else if (attempt < BACKUP_RETRY.length) { if (attempt == 0) store.event("Backup waiting (" + error + ")"); 
+                    backupAttempt = attempt + 1;
+                    backupDue = SystemClock.elapsedRealtime() + BACKUP_RETRY[attempt];
+                    main.removeCallbacks(backupRetry);
+                    main.postDelayed(backupRetry, BACKUP_RETRY[attempt]);
+                }
                 else store.event("Backup failed (" + error + "); it will run when Basal is opened");
                 if (lock.isHeld()) lock.release();
                 changed();
@@ -398,10 +428,11 @@ public final class ThermometerService extends Service {
             lastContact = SystemClock.elapsedRealtime();
             close();
             session = null;
-            if (wake.isHeld()) wake.release();
-            show("Listening for the thermometer");
+            show("Waiting to check the thermometer again");
             // Left on for a while: check less often so reconnecting doesn't keep it awake.
-            main.postDelayed(rescan, lastContact - onSince > SETTLED ? Math.max(delay, AFTER_SETTLED) : delay);
+            long wait = lastContact - onSince > SETTLED ? Math.max(delay, AFTER_SETTLED) : delay;
+            wake.acquire(wait + 5_000); // scan() shortens this; without it the wait would pause in deep sleep
+            main.postDelayed(rescan, wait);
         }
         void close() { closed = true; main.removeCallbacks(timeout); main.removeCallbacks(stalled); if (gatt != null) { gatt.disconnect(); gatt.close(); } }
     }
