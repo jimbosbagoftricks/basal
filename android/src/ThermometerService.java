@@ -45,6 +45,8 @@ import java.util.GregorianCalendar;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Listens all night for the thermometer switching on. When it appears: connect, fetch its stored
@@ -55,11 +57,12 @@ import java.util.UUID;
 public final class ThermometerService extends Service {
     private static final UUID SERVICE = uuid("1809"), TEMPERATURE = uuid("2a1c"), COMMAND = uuid("3033"),
         CLOCK = uuid("3031"), UNIT = uuid("3034"), CCC = uuid("2902");
-    private static final String STATUS_CHANNEL = "listening", READING_CHANNEL = "readings";
-    private static final int STATUS_ID = 1, READING_ID = 2;
+    private static final String STATUS_CHANNEL = "listening", READING_CHANNEL = "readings", ALERT_CHANNEL = "problems";
+    private static final int STATUS_ID = 1, READING_ID = 2, ALERT_ID = 3;
     private static final long SCAN_RESTART = 20 * 60_000L, AFTER_READING = 60_000L, AFTER_EMPTY = 20_000L,
         AWAY = 90_000L, SETTLED = 5 * 60_000L, AFTER_SETTLED = 5 * 60_000L;
-    static volatile String status = "Off";
+    private static final long[] BACKUP_RETRY = {60_000L, 10 * 60_000L, 30 * 60_000L, 60 * 60_000L};
+    static volatile String status = "Off", problem = "";
     static volatile Runnable listener;
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -81,7 +84,10 @@ public final class ThermometerService extends Service {
     static void startIfEnabled(Context c) {
         if (!new Store(c).enabled() || !permitted(c)) return;
         try { c.startForegroundService(new Intent(c, ThermometerService.class)); }
-        catch (RuntimeException e) { new Store(c).event("Android blocked listening from starting; open Basal to resume"); }
+        catch (RuntimeException e) {
+            new Store(c).event("Android blocked listening from starting; open Basal to resume");
+            alert(c, "Basal isn’t listening for the thermometer", "Tap to open Basal and start it again.", null);
+        }
     }
 
     @Override public IBinder onBind(Intent intent) { return null; }
@@ -96,12 +102,16 @@ public final class ThermometerService extends Service {
         nm.createNotificationChannel(new NotificationChannel(STATUS_CHANNEL, "Listening for thermometer", NotificationManager.IMPORTANCE_LOW));
         NotificationChannel readings = new NotificationChannel(READING_CHANNEL, "Saved readings", NotificationManager.IMPORTANCE_LOW);
         nm.createNotificationChannel(readings);
+        problem = "";
         registerReceiver(bluetooth, new IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), RECEIVER_EXPORTED);
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (!permitted(this)) { stopSelf(); return START_NOT_STICKY; }
         startForeground(STATUS_ID, notification(status), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
+        BootReceiver.scheduleEvening(this);
+        getSystemService(NotificationManager.class).cancel(ALERT_ID);
+        if (started && !adapter.isEnabled()) main.post(bluetoothAlert); // evening check, or the app was opened
         if (!started) { started = true; store.event("Listening started"); scan(); }
         return START_STICKY;
     }
@@ -111,9 +121,11 @@ public final class ThermometerService extends Service {
         if (session != null) session.close();
         stopScan();
         unregisterReceiver(bluetooth);
+        backups.shutdown();
         if (wake.isHeld()) wake.release();
         if (started) store.event("Listening stopped");
-        status = "Off";
+        getSystemService(NotificationManager.class).cancel(ALERT_ID);
+        status = "Off"; problem = "";
         changed();
         super.onDestroy();
     }
@@ -121,12 +133,15 @@ public final class ThermometerService extends Service {
     private final BroadcastReceiver bluetooth = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
             int state = i.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1);
-            if (state == BluetoothAdapter.STATE_ON) { store.event("Bluetooth on"); scan(); }
+            if (state == BluetoothAdapter.STATE_ON) {
+                store.event("Bluetooth on");
+                scan();
+            }
             else if (state == BluetoothAdapter.STATE_OFF) {
                 store.event("Bluetooth off");
                 if (session != null) session.end("Bluetooth turned off", AFTER_EMPTY);
                 scanner = null;
-                show("Bluetooth is off. Turn it on to catch readings.");
+                bluetoothOff();
             }
         }
     };
@@ -138,21 +153,67 @@ public final class ThermometerService extends Service {
         main.removeCallbacks(rescan);
         if (session != null) return;
         stopScan();
-        if (adapter == null || !adapter.isEnabled()) { show("Bluetooth is off. Turn it on to catch readings."); return; }
+        if (adapter == null || !adapter.isEnabled()) { bluetoothOff(); return; }
         scanner = adapter.getBluetoothLeScanner();
         if (scanner == null) { main.postDelayed(rescan, 30_000); return; }
         // A filter is required for results while the screen is off.
         ScanFilter filter = new ScanFilter.Builder().setServiceUuid(new ParcelUuid(SERVICE)).build();
         scanner.startScan(Collections.singletonList(filter), new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_POWER).build(), scanCallback);
+        main.removeCallbacks(bluetoothAlert);
+        if (scanFailures == 0) clearProblem();
         show("Listening for the thermometer");
         main.postDelayed(rescan, SCAN_RESTART); // Android demotes scans that run too long
     }
+    private void bluetoothOff() {
+        problem = "Bluetooth is off, so readings won’t be saved automatically.";
+        show("Bluetooth is off. Turn it on to catch readings.");
+        main.removeCallbacks(bluetoothAlert);
+        main.postDelayed(bluetoothAlert, 30_000); // not for a quick off and on
+    }
+    private final Runnable bluetoothAlert = () -> {
+        if (adapter.isEnabled()) return;
+        alert(this, "Bluetooth is off", "Basal can’t save thermometer readings until it’s back on.",
+            new Notification.Action.Builder(icon(), "Turn on", PendingIntent.getActivity(this, 1,
+                new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE), PendingIntent.FLAG_IMMUTABLE)).build());
+    };
+    private void clearProblem() {
+        problem = "";
+        getSystemService(NotificationManager.class).cancel(ALERT_ID);
+    }
+    private static void alert(Context c, String title, String text, Notification.Action action) {
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        nm.createNotificationChannel(new NotificationChannel(ALERT_CHANNEL, "Problems that stop readings", NotificationManager.IMPORTANCE_HIGH));
+        Notification.Builder b = builder(c, ALERT_CHANNEL).setContentTitle(title).setContentText(text).setAutoCancel(true);
+        if (action != null) b.addAction(action);
+        nm.notify(ALERT_ID, b.build());
+    }
+
+    // ---- backup ----
+    private final ExecutorService backups = Executors.newSingleThreadExecutor();
+    private void backUp(int attempt) {
+        if (!Backup.configured(store)) return;
+        PowerManager.WakeLock lock = ((PowerManager) getSystemService(POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "basal:backup");
+        lock.acquire(60_000);
+        backups.execute(() -> {
+            String error = Backup.send(this);
+            main.post(() -> {
+                if (error == null) store.event("Backed up");
+                else if (attempt < BACKUP_RETRY.length) { if (attempt == 0) store.event("Backup waiting (" + error + ")"); main.postDelayed(() -> backUp(attempt + 1), BACKUP_RETRY[attempt]); }
+                else store.event("Backup failed (" + error + "); it will run when Basal is opened");
+                if (lock.isHeld()) lock.release();
+                changed();
+            });
+        });
+    }
+
+    private int scanFailures;
     private void stopScan() {
         if (scanner != null && adapter.isEnabled()) try { scanner.stopScan(scanCallback); } catch (RuntimeException ignored) { }
         scanner = null;
     }
     private final ScanCallback scanCallback = new ScanCallback() {
         @Override public void onScanResult(int type, ScanResult result) {
+            scanFailures = 0;
             String name = result.getScanRecord() == null ? null : result.getScanRecord().getDeviceName();
             if (name == null || !name.startsWith("Thermometer")) return;
             BluetoothDevice device = result.getDevice();
@@ -161,6 +222,10 @@ public final class ThermometerService extends Service {
         @Override public void onScanFailed(int code) {
             main.post(() -> {
                 store.event("Scan failed (" + code + "), retrying");
+                if (++scanFailures == 3) {
+                    problem = "Bluetooth isn’t working properly. Turn it off and on, or restart the phone.";
+                    alert(ThermometerService.this, "Basal can’t listen for the thermometer", "Turn Bluetooth off and on, or restart the phone.", null);
+                }
                 show("Bluetooth scan failed, retrying");
                 main.removeCallbacks(rescan);
                 main.postDelayed(rescan, 60_000);
@@ -309,9 +374,10 @@ public final class ThermometerService extends Service {
                 Protocol.Reading r = received.get(received.size() - 1);
                 String text = String.format(Locale.US, "%.2f °F", r.f);
                 store.event(added == 1 ? "Saved " + text : "Saved " + added + " readings, latest " + text);
-                getSystemService(NotificationManager.class).notify(READING_ID, builder(READING_CHANNEL)
+                getSystemService(NotificationManager.class).notify(READING_ID, builder(ThermometerService.this, READING_CHANNEL)
                     .setContentTitle(text + " saved").setContentText(r.clockOk ? "From the thermometer" : "Open Basal to confirm the time").setAutoCancel(true).build());
                 changed();
+                backUp(0);
             }
             return true;
         }
@@ -348,12 +414,12 @@ public final class ThermometerService extends Service {
     }
     private static void changed() { Runnable l = listener; if (l != null) l.run(); }
     private Notification notification(String text) {
-        return builder(STATUS_CHANNEL).setContentTitle("Basal").setContentText(text).setOngoing(true)
+        return builder(this, STATUS_CHANNEL).setContentTitle("Basal").setContentText(text).setOngoing(true)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE).build();
     }
-    private Notification.Builder builder(String channel) {
-        return new Notification.Builder(this, channel).setSmallIcon(icon()).setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE));
+    private static Notification.Builder builder(Context c, String channel) {
+        return new Notification.Builder(c, channel).setSmallIcon(icon()).setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setContentIntent(PendingIntent.getActivity(c, 0, new Intent(c, MainActivity.class), PendingIntent.FLAG_IMMUTABLE));
     }
     private static Icon icon() {
         Bitmap b = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888);

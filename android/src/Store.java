@@ -24,6 +24,11 @@ final class Store {
     boolean unitSet() { return prefs.getBoolean("unitF", false); }
     void unitSet(boolean on) { prefs.edit().putBoolean("unitF", on).commit(); }
 
+    /** The page hands over its log and backup link after every change, for backups while it is closed. */
+    boolean mirror(String url, String data) { return prefs.edit().putString("backupUrl", url).putString("mirror", data).commit(); }
+    String backupUrl() { return prefs.getString("backupUrl", ""); }
+    String mirror() { return prefs.getString("mirror", ""); }
+
     static String localTime(long millis) { return new SimpleDateFormat("yyyy-MM-dd'T'HH:mm", Locale.US).format(new Date(millis)); }
 
     /** Queues readings not already seen; returns how many were new, or -1 if they could not be written. */

@@ -139,10 +139,14 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public boolean remove(String id) { return store.remove(id); }
         @JavascriptInterface public String state() {
             try {
-                return new JSONObject().put("enabled", store.enabled()).put("status", ThermometerService.status)
+                return new JSONObject().put("enabled", store.enabled()).put("status", ThermometerService.status).put("problem", ThermometerService.problem)
                     .put("battery", getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName()))
                     .put("version", installedVersion()).put("events", store.events()).toString();
             } catch (JSONException e) { return "{}"; }
+        }
+        @JavascriptInterface public boolean mirror(String url, String data) { return store.mirror(url, data); }
+        @JavascriptInterface public void enableBluetooth() {
+            runOnUiThread(() -> startActivity(new Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE)));
         }
         @JavascriptInterface public void listen(boolean on) { runOnUiThread(() -> setListening(on)); }
         @SuppressLint("BatteryLife")

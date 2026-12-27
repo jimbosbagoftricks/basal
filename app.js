@@ -1,6 +1,6 @@
 import { analyze, today, ymd, addDays, diffDays, inPeriod, sortedPeriods, DEFAULT_LUTEAL } from "./cycle.js";
 
-const VERSION = "0.5.1";
+const VERSION = "0.6.0";
 const KEY = "basal-data-v1";
 const native = window.BasalNative || null; // present only inside the Android app
 const $ = (id) => document.getElementById(id);
@@ -417,11 +417,14 @@ function render() {
 // or sharply shrink what it holds (reported here as "paused").
 const BK_KEY = "basal-backup";
 let bk = (() => { try { return JSON.parse(localStorage.getItem(BK_KEY)) || {}; } catch { return {}; } })();
-const saveBk = () => localStorage.setItem(BK_KEY, JSON.stringify(bk));
+const saveBk = () => { localStorage.setItem(BK_KEY, JSON.stringify(bk)); mirror(); };
+// Give the Android service what it needs to back up a reading that arrives while this page is closed.
+function mirror() { if (native) native.mirror(bk.url || "", JSON.stringify(data)); }
 const LINK_RE = /^https:\/\/script\.google\.com\/(a\/macros\/[^/]+|macros)\/s\/[\w-]+\/exec\?key=[\w-]+$/;
 let syncing = false, syncTimer = null;
 
 function dataChanged() {
+  mirror();
   if (!bk.url) return;
   bk.dirty = true; saveBk();
   clearTimeout(syncTimer); syncTimer = setTimeout(() => sync(), 1500);
@@ -558,6 +561,9 @@ function renderThermometer() {
   $("thermoHome").hidden = false;
   $("thermoHome").textContent = st.enabled ? `🌡 ${st.status}` : "Turn on automatic thermometer readings";
   $("thermoSettings").hidden = false;
+  $("thermoProblem").hidden = !(st.enabled && st.problem);
+  $("thermoProblemText").textContent = st.problem || "";
+  $("thermoFix").hidden = !/^Bluetooth is off/.test(st.problem || "");
   $("thermoStatus").textContent = st.enabled ? `${st.status}. Basal keeps listening in the background, all night.` : "Off. Turn this on to save readings from the thermometer automatically.";
   $("thermoToggle").textContent = st.enabled ? "Stop listening" : "Start listening";
   $("thermoToggle").onclick = () => native.listen(!st.enabled);
@@ -587,6 +593,8 @@ if (native) {
   };
   $("thermoHome").onclick = () => { if (JSON.parse(native.state()).enabled) $("settingsBtn").click(); else native.listen(true); };
   $("thermoBattery").onclick = () => native.allowBackground();
+  $("thermoFix").onclick = () => native.enableBluetooth();
+  mirror();
   $("updateCheck").hidden = false;
   $("updateCheck").onclick = () => native.checkForUpdates();
   nativeChanged();

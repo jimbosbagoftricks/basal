@@ -8,8 +8,8 @@ Field Calc: run ~/Projects/field-calc/tools/setup.py once.
 import hashlib, json, os, secrets, shutil, struct, subprocess, zipfile
 from pathlib import Path
 
-VERSION_CODE = 2
-VERSION_NAME = '0.5.1'
+VERSION_CODE = 3
+VERSION_NAME = '0.6.0'
 PACKAGE = 'io.github.jimbosbagoftricks.basal'
 
 ROOT = Path(__file__).resolve().parents[1]

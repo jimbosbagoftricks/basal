@@ -55,8 +55,9 @@ await cmd("Page.addScriptToEvaluateOnNewDocument", { source: `
   window.BasalNative = {
     queue: () => localStorage.getItem(Q),
     remove: (id) => { if (mock.keep) return false; localStorage.setItem(Q, JSON.stringify(JSON.parse(localStorage.getItem(Q)).filter((q) => q.id !== id))); return true; },
-    state: () => JSON.stringify({ enabled: mock.enabled, status: mock.enabled ? "Listening for the thermometer" : "Off", battery: false, version: "0.5.0", events: [{ t: Date.now(), m: "Thermometer turned on <b>" }] }),
+    state: () => JSON.stringify({ enabled: mock.enabled, status: mock.enabled ? "Listening for the thermometer" : "Off", problem: mock.problem || "", battery: false, version: "0.6.0", events: [{ t: Date.now(), m: "Thermometer turned on <b>" }] }),
     listen: (on) => { mock.enabled = on; window.basalNativeChanged(); },
+    mirror: (url, d) => { mock.mirrored = { url, d: JSON.parse(d) }; return true; }, enableBluetooth: () => { mock.fixed = true; },
     allowBackground() {}, checkForUpdates() {}, saveFile: (n) => { mock.savedFile = n; },
   };` });
 await cmd("Page.navigate", { url: URL_ }); await sleep(1200);
@@ -69,6 +70,7 @@ res.reviewShown = await ev(`document.querySelectorAll("#thermoReview .review").l
 await shot("n1-review");
 await ev(`document.querySelector("#thermoReview .primary").click()`);
 t = await temps(); res.reviewSaved = t.length === 2 && t[1].f === 97.98;
+res.mirrorsLog = await ev(`mock.mirrored.d.temps.length === 2 && mock.mirrored.url === ""`);
 res.reviewGone = await ev(`document.getElementById("thermoReview").hidden`);
 // a reading that could not be dropped from the queue must not be logged twice
 await ev(`mock.keep = true; localStorage.setItem("mock-queue", JSON.stringify([{ id: "t-3", f: 97.5, ts: "2026-12-25T06:30", review: false }])); basalNativeChanged(); basalNativeChanged()`);
@@ -76,6 +78,10 @@ res.noDuplicates = (await temps()).length === 3;
 await ev(`document.getElementById("thermoHome").click()`);
 res.listening = (await ev(`document.getElementById("thermoHome").textContent`)).includes("Listening");
 await shot("n2-listening");
+await ev(`mock.problem = "Bluetooth is off, so readings won’t be saved automatically."; basalNativeChanged()`);
+res.warns = await ev(`!document.getElementById("thermoProblem").hidden && (document.getElementById("thermoFix").click(), mock.fixed === true)`);
+await shot("n4-problem");
+await ev(`mock.problem = ""; basalNativeChanged()`); res.warningClears = await ev(`document.getElementById("thermoProblem").hidden`);
 await ev(`document.getElementById("settingsBtn").click()`); await ev(`document.querySelector("#thermoSettings details").open = true`);
 res.logEscaped = await ev(`document.querySelector("#thermoLog li").textContent.includes("<b>")`);
 await shot("n3-settings");
