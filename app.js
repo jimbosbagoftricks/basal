@@ -421,6 +421,8 @@ const saveBk = () => { localStorage.setItem(BK_KEY, JSON.stringify(bk)); mirror(
 // Give the Android service what it needs to back up a reading that arrives while this page is closed.
 function mirror() { if (native) native.mirror(bk.url || "", JSON.stringify(data)); }
 const LINK_RE = /^https:\/\/script\.google\.com\/(a\/macros\/[^/]+|macros)\/s\/[\w-]+\/exec\?key=[\w-]+$/;
+// Workspace accounts get links with their domain in them, which only work when signed in. Use the public form.
+const plainLink = (link) => link.replace(/^(https:\/\/script\.google\.com)\/(?:a\/[^/]+\/macros|a\/macros\/[^/]+)\//, "$1/macros/");
 let syncing = false, syncTimer = null;
 
 function dataChanged() {
@@ -484,6 +486,7 @@ function renderBackup(busy) {
 
 async function connect(link) {
   link = link.trim();
+  link = plainLink(link);
   if (!LINK_RE.test(link)) { toast("That doesn't look like a Basal backup link"); return; }
   renderBackup("Checking link…");
   try {

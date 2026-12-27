@@ -11,6 +11,8 @@
  * script's properties. Sheet version history (File → Version history) is a second safety net.
  *
  * Setup: see README → "Cloud backup".
+ *
+ * @OnlyCurrentDoc  (asks Google for access to this one spreadsheet, not all of them)
  */
 
 const RAW_SHEET = "_raw";
@@ -40,7 +42,8 @@ function resetKey() {
 
 function showBackupLink() {
   const key = PropertiesService.getScriptProperties().getProperty("BASAL_KEY");
-  const url = ScriptApp.getService().getUrl();
+  // Workspace accounts get a domain-only address here; the phone needs the public one.
+  const url = (ScriptApp.getService().getUrl() || "").replace(/\/a\/[^/]+\/macros\//, "/macros/");
   const ui = SpreadsheetApp.getUi();
   if (!key) return ui.alert("Run setup() from Extensions → Apps Script first.");
   if (!url) return ui.alert("Deploy first: Deploy → New deployment → Web app (Execute as: Me, Who has access: Anyone).");
