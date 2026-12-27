@@ -2,3 +2,5 @@
 *.swp
 node_modules/
 .claude/settings.local.json
+build/
+__pycache__/

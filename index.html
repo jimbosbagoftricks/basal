@@ -44,7 +44,9 @@
         </div>
       </div>
 
+      <div id="thermoReview" hidden></div>
       <button class="primary big" id="takeTempBtn">🌡 Take temperature</button>
+      <button class="secondary wide" id="thermoHome" hidden></button>
       <div class="row">
         <button class="secondary" id="periodBtn">Period started</button>
         <button class="secondary" id="graphBtn">📈 Graph</button>
@@ -114,6 +116,15 @@
         <button type="button" data-theme="light">Light</button>
         <button type="button" data-theme="dark">Dark</button>
       </div>
+      <div id="thermoSettings" hidden>
+        <h2>Thermometer</h2>
+        <p class="sub" id="thermoStatus"></p>
+        <div class="stack">
+          <button class="primary" id="thermoToggle"></button>
+          <button class="secondary" id="thermoBattery" hidden>Let Basal run all night (battery setting)</button>
+          <details><summary>Connection history</summary><ul id="thermoLog" class="log"></ul></details>
+        </div>
+      </div>
       <h2>Cloud backup</h2>
       <p class="sub" id="bkStatus"></p>
       <div id="bkConnect" class="stack">
@@ -139,6 +150,7 @@
       <h2>About</h2>
       <p class="sub">Basal logs waking temperature and period dates, detects the post-ovulation temperature rise (“3 over 6” rule), and compares a standard calendar prediction with her own history. It is a tracking aid, not medical advice, and not a method of contraception.</p>
       <p class="sub" id="versionLine"></p>
+      <button class="secondary wide" id="updateCheck" hidden>Check for updates</button>
       <button class="secondary wide" id="settingsClose">Close</button>
     </div>
   </dialog>

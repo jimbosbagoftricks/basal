@@ -62,9 +62,27 @@ For each publish:
 2. Commit and push `main`, then run `git push origin main:gh-pages`.
 3. Open copies show **Update available**. Tap **Update**.
 
+## Android app (thermometer)
+
+The same screens packaged as an Android app, plus a background service that listens all night for an
+iKangtai-built Easy@Home EBT-300 (advertised as `ThermometerSensor…`) and saves its readings. Its data
+is separate from the web app's: move it once with **Export backup** / **Import backup**.
+
+- `android/src/ThermometerService.java`: scan, connect, fetch, **save, then acknowledge**, set the clock, disconnect.
+  A new reading is only offered on a fresh connection, so the link is never held open.
+- `android/src/Protocol.java`: service `1809`; `5a 07 06 f2 55 ff ff ff fa` to `3033` requests stored records,
+  which arrive on `2a1c` as `flag ? ? whole hundredths yearLE(2) month day hour minute total` in °F (flag `16` = more
+  follow, `26` = last). `5a 07 06 f2 <count> ff ff ff fa` acknowledges and clears them. Clock on `3031`, unit on `3034`.
+- Records come about 100 ms apart, but the unit asks for a 195 ms link about 3 s after connecting and then loses all but the
+  first, so a fast link is requested just before fetching.
+
+Build with `python3 tools/build.py`. To publish: bump both versions in `tools/build.py` and `VERSION` in `app.js`, commit,
+push `main`, then run `tools/publish-release`. Installed copies show **Update available**. The signing key lives in
+`~/.local/share/basal-signing`; if it is lost, installed copies can't be updated.
+
 ## Develop
 
 ```bash
-npm test                         # logic tests (node --test)
+tests/run-all                    # every check
 python3 -m http.server 8080      # then open http://localhost:8080/
 ```

@@ -1,0 +1,359 @@
+package io.github.jimbosbagoftricks.basal;
+
+import android.Manifest;
+import android.annotation.SuppressLint;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothGatt;
+import android.bluetooth.BluetoothGattCallback;
+import android.bluetooth.BluetoothGattCharacteristic;
+import android.bluetooth.BluetoothGattDescriptor;
+import android.bluetooth.BluetoothGattService;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothProfile;
+import android.bluetooth.le.BluetoothLeScanner;
+import android.bluetooth.le.ScanCallback;
+import android.bluetooth.le.ScanFilter;
+import android.bluetooth.le.ScanResult;
+import android.bluetooth.le.ScanSettings;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.drawable.Icon;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.ParcelUuid;
+import android.os.PowerManager;
+import android.os.SystemClock;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.GregorianCalendar;
+import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
+
+/**
+ * Listens all night for the thermometer switching on. When it appears: connect, fetch its stored
+ * readings, save them, acknowledge them, set its clock, disconnect, and go back to listening.
+ * The thermometer only offers a new reading on a fresh connection, so the link is never held open.
+ */
+@SuppressLint("MissingPermission")
+public final class ThermometerService extends Service {
+    private static final UUID SERVICE = uuid("1809"), TEMPERATURE = uuid("2a1c"), COMMAND = uuid("3033"),
+        CLOCK = uuid("3031"), UNIT = uuid("3034"), CCC = uuid("2902");
+    private static final String STATUS_CHANNEL = "listening", READING_CHANNEL = "readings";
+    private static final int STATUS_ID = 1, READING_ID = 2;
+    private static final long SCAN_RESTART = 20 * 60_000L, AFTER_READING = 60_000L, AFTER_EMPTY = 20_000L;
+    static volatile String status = "Off";
+    static volatile Runnable listener;
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private Store store;
+    private BluetoothAdapter adapter;
+    private BluetoothLeScanner scanner;
+    private PowerManager.WakeLock wake;
+    private Session session;
+    private boolean started;
+
+    private static UUID uuid(String s) { return UUID.fromString("0000" + s + "-0000-1000-8000-00805f9b34fb"); }
+
+    static boolean permitted(Context c) {
+        return c.checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED
+            && c.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED;
+    }
+    static void startIfEnabled(Context c) {
+        if (!new Store(c).enabled() || !permitted(c)) return;
+        try { c.startForegroundService(new Intent(c, ThermometerService.class)); }
+        catch (RuntimeException e) { new Store(c).event("Android blocked listening from starting; open Basal to resume"); }
+    }
+
+    @Override public IBinder onBind(Intent intent) { return null; }
+
+    @Override public void onCreate() {
+        super.onCreate();
+        store = new Store(this);
+        adapter = ((BluetoothManager) getSystemService(BLUETOOTH_SERVICE)).getAdapter();
+        wake = ((PowerManager) getSystemService(POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "basal:thermometer");
+        wake.setReferenceCounted(false);
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        nm.createNotificationChannel(new NotificationChannel(STATUS_CHANNEL, "Listening for thermometer", NotificationManager.IMPORTANCE_LOW));
+        NotificationChannel readings = new NotificationChannel(READING_CHANNEL, "Saved readings", NotificationManager.IMPORTANCE_LOW);
+        nm.createNotificationChannel(readings);
+        registerReceiver(bluetooth, new IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), RECEIVER_EXPORTED);
+    }
+
+    @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        if (!permitted(this)) { stopSelf(); return START_NOT_STICKY; }
+        startForeground(STATUS_ID, notification(status), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
+        if (!started) { started = true; store.event("Listening started"); scan(); }
+        return START_STICKY;
+    }
+
+    @Override public void onDestroy() {
+        main.removeCallbacksAndMessages(null);
+        if (session != null) session.close();
+        stopScan();
+        unregisterReceiver(bluetooth);
+        if (wake.isHeld()) wake.release();
+        if (started) store.event("Listening stopped");
+        status = "Off";
+        changed();
+        super.onDestroy();
+    }
+
+    private final BroadcastReceiver bluetooth = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            int state = i.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1);
+            if (state == BluetoothAdapter.STATE_ON) { store.event("Bluetooth on"); scan(); }
+            else if (state == BluetoothAdapter.STATE_OFF) {
+                store.event("Bluetooth off");
+                if (session != null) session.end("Bluetooth turned off", AFTER_EMPTY);
+                scanner = null;
+                show("Bluetooth is off. Turn it on to catch readings.");
+            }
+        }
+    };
+
+    // ---- scanning ----
+    private final Runnable rescan = this::scan;
+
+    private void scan() {
+        main.removeCallbacks(rescan);
+        if (session != null) return;
+        stopScan();
+        if (adapter == null || !adapter.isEnabled()) { show("Bluetooth is off. Turn it on to catch readings."); return; }
+        scanner = adapter.getBluetoothLeScanner();
+        if (scanner == null) { main.postDelayed(rescan, 30_000); return; }
+        // A filter is required for results while the screen is off.
+        ScanFilter filter = new ScanFilter.Builder().setServiceUuid(new ParcelUuid(SERVICE)).build();
+        scanner.startScan(Collections.singletonList(filter), new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_POWER).build(), scanCallback);
+        show("Listening for the thermometer");
+        main.postDelayed(rescan, SCAN_RESTART); // Android demotes scans that run too long
+    }
+    private void stopScan() {
+        if (scanner != null && adapter.isEnabled()) try { scanner.stopScan(scanCallback); } catch (RuntimeException ignored) { }
+        scanner = null;
+    }
+    private final ScanCallback scanCallback = new ScanCallback() {
+        @Override public void onScanResult(int type, ScanResult result) {
+            String name = result.getScanRecord() == null ? null : result.getScanRecord().getDeviceName();
+            if (name == null || !name.startsWith("Thermometer")) return;
+            BluetoothDevice device = result.getDevice();
+            main.post(() -> { if (session == null && scanner != null) begin(device); });
+        }
+        @Override public void onScanFailed(int code) {
+            main.post(() -> {
+                store.event("Scan failed (" + code + "), retrying");
+                show("Bluetooth scan failed, retrying");
+                main.removeCallbacks(rescan);
+                main.postDelayed(rescan, 60_000);
+            });
+        }
+    };
+
+    private void begin(BluetoothDevice device) {
+        main.removeCallbacks(rescan);
+        stopScan();
+        wake.acquire(60_000);
+        store.event("Thermometer turned on");
+        show("Thermometer found, connecting");
+        session = new Session(device);
+    }
+
+    // ---- one connection ----
+    private final class Session extends BluetoothGattCallback {
+        private final ArrayDeque<Runnable> steps = new ArrayDeque<>();
+        private final List<Protocol.Reading> received = new ArrayList<>();
+        private final BluetoothGatt gatt;
+        private BluetoothGattService service;
+        private boolean requested, stored, acknowledging, finishing, closed;
+        private long next = AFTER_EMPTY, connectedAt;
+        private int attempts;
+
+        Session(BluetoothDevice device) {
+            main.postDelayed(timeout, 45_000);
+            gatt = device.connectGatt(ThermometerService.this, false, this, BluetoothDevice.TRANSPORT_LE);
+            if (gatt == null) main.post(() -> end("Could not connect", AFTER_EMPTY));
+        }
+        private final Runnable timeout = () -> end("No answer from the thermometer", AFTER_EMPTY);
+        private final Runnable stalled = () -> {
+            if (!received.isEmpty() && attempts < 3) { received.clear(); fetch(); return; }
+            if (!received.isEmpty()) { save(); store.event("Got " + received.size() + " of " + received.get(0).total + " stored readings; the rest stay on the thermometer"); }
+            else store.event("No reading waiting");
+            finish();
+        };
+
+        @Override public void onConnectionStateChange(BluetoothGatt g, int code, int state) {
+            main.post(() -> {
+                if (closed) return;
+                if (state == BluetoothProfile.STATE_CONNECTED && code == BluetoothGatt.GATT_SUCCESS) {
+                    store.event("Connected");
+                    show("Connected to the thermometer");
+                    connectedAt = SystemClock.elapsedRealtime();
+                    if (!gatt.discoverServices()) end("Could not read the thermometer", AFTER_EMPTY);
+                } else if (state == BluetoothProfile.STATE_DISCONNECTED) {
+                    if (!received.isEmpty()) save();
+                    end(finishing ? "Disconnected" : "Connection lost (" + code + ")", next);
+                }
+            });
+        }
+        @Override public void onServicesDiscovered(BluetoothGatt g, int code) {
+            main.post(() -> {
+                service = gatt.getService(SERVICE);
+                if (code != BluetoothGatt.GATT_SUCCESS || service == null || service.getCharacteristic(TEMPERATURE) == null
+                        || service.getCharacteristic(COMMAND) == null) { end("Not a supported thermometer", 10 * 60_000L); return; }
+                steps.add(() -> subscribe(TEMPERATURE));
+                steps.add(() -> subscribe(COMMAND));
+                steps.add(this::fetch);
+                step();
+            });
+        }
+        /**
+         * The thermometer sends stored records about 100 ms apart but asks for a 195 ms link roughly
+         * 3 s after connecting, and then every record after the first is lost. Wait that out, ask
+         * Android for a fast link, and only then request the records.
+         */
+        private void fetch() {
+            attempts++;
+            long wait = Math.max(0, connectedAt + 4_000 - SystemClock.elapsedRealtime());
+            main.postDelayed(() -> { if (!closed) gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH); }, wait);
+            main.postDelayed(() -> {
+                if (closed) return;
+                requested = true;
+                write(COMMAND, Protocol.request());
+                main.postDelayed(stalled, 5_000);
+            }, wait + 1_500);
+        }
+        private void step() { Runnable r = steps.poll(); if (r != null && !closed) r.run(); }
+        private void subscribe(UUID id) {
+            BluetoothGattCharacteristic c = service.getCharacteristic(id);
+            gatt.setCharacteristicNotification(c, true);
+            BluetoothGattDescriptor d = c.getDescriptor(CCC);
+            if (d == null) { step(); return; }
+            byte[] on = BluetoothGattDescriptor.ENABLE_INDICATION_VALUE;
+            if (android.os.Build.VERSION.SDK_INT >= 33) gatt.writeDescriptor(d, on);
+            else { d.setValue(on); gatt.writeDescriptor(d); }
+        }
+        private void write(UUID id, byte[] value) {
+            BluetoothGattCharacteristic c = service.getCharacteristic(id);
+            if (c == null) { step(); return; }
+            int type = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT;
+            if (android.os.Build.VERSION.SDK_INT >= 33) gatt.writeCharacteristic(c, value, type);
+            else { c.setWriteType(type); c.setValue(value); gatt.writeCharacteristic(c); }
+        }
+        @Override public void onDescriptorWrite(BluetoothGatt g, BluetoothGattDescriptor d, int code) { main.post(this::step); }
+        @Override public void onCharacteristicWrite(BluetoothGatt g, BluetoothGattCharacteristic c, int code) {
+            main.post(() -> {
+                if (code != BluetoothGatt.GATT_SUCCESS) store.event("Thermometer refused a command (" + code + ")");
+                else if (UNIT.equals(c.getUuid())) store.unitSet(true);
+                step();
+            });
+        }
+        @Override public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic c, byte[] value) { incoming(c.getUuid(), value.clone()); }
+        @SuppressWarnings("deprecation")
+        @Override public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic c) {
+            if (android.os.Build.VERSION.SDK_INT < 33) incoming(c.getUuid(), c.getValue().clone());
+        }
+        private void incoming(UUID id, byte[] value) {
+            main.post(() -> {
+                if (closed || finishing) return;
+                if (TEMPERATURE.equals(id)) {
+                    if (acknowledging) return;
+                    Protocol.Reading r = Protocol.parse(value, System.currentTimeMillis());
+                    if (r == null) { store.event("Unrecognized data from the thermometer"); return; }
+                    received.add(r);
+                    main.removeCallbacks(stalled);
+                    if (!r.last) { main.postDelayed(stalled, 3_000); return; }
+                    if (!save()) { end("Could not save the reading; it stays on the thermometer", AFTER_EMPTY); return; }
+                    acknowledging = true;
+                    write(COMMAND, Protocol.acknowledge(received.size()));
+                    main.postDelayed(this::finish, 3_000);
+                } else if (COMMAND.equals(id) && requested) {
+                    int s = Protocol.replyStatus(value);
+                    if (s < 0) return;
+                    if (acknowledging) {
+                        if (Protocol.accepted(s)) store.forgetSeen(); else store.event("Thermometer kept its copy (" + s + ")");
+                        finish();
+                    } else if (received.isEmpty()) { main.removeCallbacks(stalled); store.event("No reading waiting"); finish(); }
+                }
+            });
+        }
+        /** Writes to disk before anything is acknowledged. */
+        private boolean save() {
+            if (stored) return true;
+            int added = store.add(received);
+            if (added < 0) return false;
+            stored = true;
+            if (added > 0) {
+                next = AFTER_READING;
+                Protocol.Reading r = received.get(received.size() - 1);
+                String text = String.format(Locale.US, "%.2f °F", r.f);
+                store.event(added == 1 ? "Saved " + text : "Saved " + added + " readings, latest " + text);
+                getSystemService(NotificationManager.class).notify(READING_ID, builder(READING_CHANNEL)
+                    .setContentTitle(text + " saved").setContentText(r.clockOk ? "From the thermometer" : "Open Basal to confirm the time").setAutoCancel(true).build());
+                changed();
+            }
+            return true;
+        }
+        private void finish() {
+            if (finishing || closed) return;
+            finishing = true;
+            main.removeCallbacks(stalled);
+            steps.clear();
+            steps.add(() -> write(CLOCK, Protocol.clock(new GregorianCalendar())));
+            if (!store.unitSet()) steps.add(() -> write(UNIT, Protocol.fahrenheit()));
+            steps.add(() -> gatt.disconnect());
+            step();
+            main.postDelayed(() -> end("Disconnected", next), 5_000);
+        }
+        void end(String why, long delay) {
+            if (closed) return;
+            store.event(why);
+            close();
+            session = null;
+            if (wake.isHeld()) wake.release();
+            show("Listening for the thermometer");
+            main.postDelayed(rescan, delay);
+        }
+        void close() { closed = true; main.removeCallbacks(timeout); main.removeCallbacks(stalled); if (gatt != null) { gatt.disconnect(); gatt.close(); } }
+    }
+
+    // ---- notification ----
+    private void show(String text) {
+        status = text;
+        getSystemService(NotificationManager.class).notify(STATUS_ID, notification(text));
+        changed();
+    }
+    private static void changed() { Runnable l = listener; if (l != null) l.run(); }
+    private Notification notification(String text) {
+        return builder(STATUS_CHANNEL).setContentTitle("Basal").setContentText(text).setOngoing(true)
+            .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE).build();
+    }
+    private Notification.Builder builder(String channel) {
+        return new Notification.Builder(this, channel).setSmallIcon(icon()).setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE));
+    }
+    private static Icon icon() {
+        Bitmap b = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(b);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(Color.WHITE);
+        c.drawRoundRect(38, 8, 58, 66, 10, 10, p);
+        c.drawCircle(48, 70, 18, p);
+        return Icon.createWithBitmap(b);
+    }
+}

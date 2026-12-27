@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Test, build, verify and publish Basal as a public GitHub release.
+
+Open copies of the app show "Update available" on their next launch and update with one tap.
+Bump VERSION_CODE and VERSION_NAME in tools/build.py first; commit and push the source.
+"""
+import argparse
+import hashlib
+import json
+import re
+import subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+REPO = 'jimbosbagoftricks/basal'
+CERT = '2c282789ff55a6fc8313adf850f8698a8e65bdfe07ed601ab3c7571f62f7eccf'
+
+
+def out(args):
+    return subprocess.check_output(args, text=True, cwd=ROOT).strip()
+
+
+def run(args):
+    subprocess.run(args, check=True, cwd=ROOT)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--notes', default='')
+    args = parser.parse_args()
+    if out(['git', 'status', '--porcelain']):
+        raise SystemExit('Commit the source before publishing.')
+    if out(['git', 'ls-remote', 'origin', 'refs/heads/main']).split()[0] != out(['git', 'rev-parse', 'HEAD']):
+        raise SystemExit('Push the commit to origin/main before publishing.')
+    run(['tests/run-all'])
+    result = json.loads(re.search(r'\{.*\}', out(['python3', 'tools/build.py']), re.S).group(0))
+    version, apk = result['version'], Path(result['apk'])
+    jdk = next((Path.home() / '.cache/field-calc-tools').glob('jdk-*/bin'))
+    signer = Path.home() / '.cache/field-calc-tools/build-tools/android-15/lib/apksigner.jar'
+    certs = re.findall(r'certificate SHA-256 digest: ([a-f0-9]+)',
+                       out([str(jdk / 'java'), '-jar', str(signer), 'verify', '--print-certs', str(apk)]))
+    if certs != [CERT]:
+        raise SystemExit('APK is not signed with the Basal key; refusing to publish.')
+    try:
+        latest = out(['gh', 'release', 'view', '-R', REPO, '--json', 'tagName', '--jq', '.tagName'])
+    except subprocess.CalledProcessError:
+        latest = 'v0.0.0'
+    if tuple(map(int, latest[1:].split('.'))) >= tuple(map(int, version.split('.'))):
+        raise SystemExit(f'Latest release is {latest}; bump the version in tools/build.py first.')
+    asset = apk.with_name(f'Basal-{version}.apk')
+    asset.write_bytes(apk.read_bytes())
+    digest = hashlib.sha256(asset.read_bytes()).hexdigest()
+    run(['gh', 'release', 'create', f'v{version}', str(asset), '-R', REPO, '--target', out(['git', 'rev-parse', 'HEAD']),
+         '--title', f'Basal {version}', '--notes', args.notes or f'Basal {version}.'])
+    served = out(['gh', 'release', 'view', f'v{version}', '-R', REPO, '--json', 'assets',
+                  '--jq', f'.assets[] | select(.name=="Basal-{version}.apk") | .digest'])
+    if served != f'sha256:{digest}':
+        raise SystemExit(f'Release asset digest {served} does not match the build {digest}.')
+    print(f'Published Basal {version} (sha256 {digest}). Open copies will offer the update.')
+
+
+if __name__ == '__main__':
+    main()

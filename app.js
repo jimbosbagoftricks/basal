@@ -1,7 +1,8 @@
 import { analyze, today, ymd, addDays, diffDays, inPeriod, sortedPeriods, DEFAULT_LUTEAL } from "./cycle.js";
 
-const VERSION = "0.4.0";
+const VERSION = "0.5.0";
 const KEY = "basal-data-v1";
+const native = window.BasalNative || null; // present only inside the Android app
 const $ = (id) => document.getElementById(id);
 
 // ---------- storage ----------
@@ -368,9 +369,10 @@ applyTheme(localStorage.getItem(THEME_KEY) || "system");
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applyTheme(localStorage.getItem(THEME_KEY) || "system"));
 
 // ---------- settings / data ----------
-$("settingsBtn").onclick = () => { $("versionLine").textContent = `Version ${VERSION} · ${data.temps.length} readings · ${data.periods.length} periods`; renderBackup(); $("settingsDialog").showModal(); };
+$("settingsBtn").onclick = () => { $("versionLine").textContent = `Version ${VERSION} · ${data.temps.length} readings · ${data.periods.length} periods`; renderBackup(); if (native) renderThermometer(); $("settingsDialog").showModal(); };
 $("settingsClose").onclick = () => $("settingsDialog").close();
 async function download(name, text, type) {
+  if (native) return native.saveFile(name, text, type);
   const file = new File([text], name, { type });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e.name === "AbortError") return; }
@@ -533,8 +535,64 @@ syncIfStale();
 // roll over at midnight / when reopened
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { render(); syncIfStale(); } });
 
+// ---------- thermometer (Android app only) ----------
+// The app's background service saves readings in its own queue, even while this page is closed.
+// Copy them into the log first, then drop them from the queue; ids make a repeat harmless.
+let reviewing = [];
+function importReadings() {
+  let queue;
+  try { queue = JSON.parse(native.queue()); } catch { return; }
+  const ready = queue.filter((q) => !q.review), fresh = ready.filter((q) => !data.temps.some((t) => t.id === q.id));
+  if (fresh.length) {
+    data.temps.push(...fresh.map(({ id, ts, f }) => ({ id, ts, f })));
+    save();
+    const t = fresh[fresh.length - 1];
+    toast(`${f1(t.f)} °F from the thermometer · ${short(t.ts.slice(0, 10))} ${fmtTime(t.ts)}`);
+  }
+  for (const q of ready) native.remove(q.id);
+  reviewing = queue.filter((q) => q.review);
+}
+function renderThermometer() {
+  const st = JSON.parse(native.state());
+  $("thermoHome").hidden = false;
+  $("thermoHome").textContent = st.enabled ? `🌡 ${st.status}` : "Turn on automatic thermometer readings";
+  $("thermoSettings").hidden = false;
+  $("thermoStatus").textContent = st.enabled ? `${st.status}. Basal keeps listening in the background, all night.` : "Off. Turn this on to save readings from the thermometer automatically.";
+  $("thermoToggle").textContent = st.enabled ? "Stop listening" : "Start listening";
+  $("thermoToggle").onclick = () => native.listen(!st.enabled);
+  $("thermoBattery").hidden = !st.enabled || st.battery;
+  $("versionLine").textContent = `Version ${st.version} · ${data.temps.length} readings · ${data.periods.length} periods`;
+  $("thermoLog").innerHTML = st.events.slice(-40).reverse().map((e) => `<li>${esc(new Date(e.t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" }))} · ${esc(e.m)}</li>`).join("") || "<li>Nothing yet</li>";
+  // Readings taken before the thermometer's clock was set carry no usable date.
+  const box = $("thermoReview"); box.innerHTML = ""; box.hidden = !reviewing.length;
+  for (const q of reviewing) {
+    const card = document.createElement("div"); card.className = "card review";
+    const p = document.createElement("p"); p.textContent = `${f1(q.f)} °F came from the thermometer without a date. It arrived ${short(q.ts.slice(0, 10))} at ${fmtTime(q.ts)}.`;
+    const row = document.createElement("div"); row.className = "row";
+    const btn = (label, cls, fn) => { const b = document.createElement("button"); b.className = cls; b.textContent = label; b.onclick = fn; row.append(b); };
+    btn("Discard", "secondary", () => { if (confirm("Discard this reading?")) { native.remove(q.id); nativeChanged(); } });
+    btn("Save with that time", "primary", () => { if (!data.temps.some((t) => t.id === q.id)) { data.temps.push({ id: q.id, ts: q.ts, f: q.f }); save(); } native.remove(q.id); nativeChanged(); });
+    card.append(p, row); box.append(card);
+  }
+}
+function nativeChanged() { importReadings(); renderThermometer(); }
+if (native) {
+  window.basalNativeChanged = nativeChanged;
+  window.basalBack = () => {
+    const open = [...document.querySelectorAll("dialog[open]")].pop();
+    if (open) { open.close(); return true; }
+    if (view !== "home") { history.back(); return true; }
+    return false;
+  };
+  $("thermoHome").onclick = () => { if (JSON.parse(native.state()).enabled) $("settingsBtn").click(); else native.listen(true); };
+  $("thermoBattery").onclick = () => native.allowBackground();
+  $("updateCheck").hidden = false;
+  $("updateCheck").onclick = () => native.checkForUpdates();
+  nativeChanged();
+}
+
 // ---------- service worker + update prompt ----------
-if ("serviceWorker" in navigator && location.protocol !== "file:") {
+if (!native && "serviceWorker" in navigator && location.protocol !== "file:") {
   navigator.serviceWorker.register("./service-worker.js").then((reg) => {
     const prompt = (w) => {
       $("updateBar").hidden = false;

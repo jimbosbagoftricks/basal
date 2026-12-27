@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Every check: cycle logic, thermometer protocol, the web app, and the Android screens.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+jdk=$(ls -d "$HOME"/.cache/field-calc-tools/jdk-*/bin | head -1)
+out=$(mktemp -d); python3 -m http.server 8791 --bind 127.0.0.1 >/dev/null 2>&1 & server=$!
+trap 'kill $server; rm -rf "$out"' EXIT
+npm test >"$out/logic" 2>&1 & a=$!
+("$jdk/javac" --release 11 -d "$out/c" android/src/Protocol.java android/tests/ProtocolTest.java && "$jdk/java" -cp "$out/c" io.github.jimbosbagoftricks.basal.ProtocolTest) >"$out/protocol" 2>&1 & b=$!
+sleep 1
+node tests/browser-check.mjs http://127.0.0.1:8791/index.html >"$out/web" 2>&1 & c=$!
+node tests/native-check.mjs http://127.0.0.1:8791/index.html >"$out/native" 2>&1 & d=$!
+fail=0
+for t in "logic $a" "protocol $b" "web $c" "native $d"; do set -- $t; if wait "$2"; then echo "PASS $1"; else echo "FAIL $1"; cat "$out/$1"; fail=1; fi; done
+exit $fail
