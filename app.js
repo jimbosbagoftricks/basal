@@ -1,6 +1,6 @@
 import { analyze, today, ymd, addDays, diffDays, inPeriod, sortedPeriods, DEFAULT_LUTEAL } from "./cycle.js";
 
-const VERSION = "0.5.0";
+const VERSION = "0.5.1";
 const KEY = "basal-data-v1";
 const native = window.BasalNative || null; // present only inside the Android app
 const $ = (id) => document.getElementById(id);
@@ -38,6 +38,7 @@ function toast(msg) {
   const t = $("toast"); t.textContent = msg; t.hidden = false;
   clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), 2200);
 }
+const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 // ---------- view state ----------
@@ -369,7 +370,7 @@ applyTheme(localStorage.getItem(THEME_KEY) || "system");
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applyTheme(localStorage.getItem(THEME_KEY) || "system"));
 
 // ---------- settings / data ----------
-$("settingsBtn").onclick = () => { $("versionLine").textContent = `Version ${VERSION} · ${data.temps.length} readings · ${data.periods.length} periods`; renderBackup(); if (native) renderThermometer(); $("settingsDialog").showModal(); };
+$("settingsBtn").onclick = () => { $("versionLine").textContent = `Version ${VERSION} · ${count(data.temps.length, "reading")} · ${count(data.periods.length, "period")}`; renderBackup(); if (native) renderThermometer(); $("settingsDialog").showModal(); };
 $("settingsClose").onclick = () => $("settingsDialog").close();
 async function download(name, text, type) {
   if (native) return native.saveFile(name, text, type);
@@ -561,7 +562,7 @@ function renderThermometer() {
   $("thermoToggle").textContent = st.enabled ? "Stop listening" : "Start listening";
   $("thermoToggle").onclick = () => native.listen(!st.enabled);
   $("thermoBattery").hidden = !st.enabled || st.battery;
-  $("versionLine").textContent = `Version ${st.version} · ${data.temps.length} readings · ${data.periods.length} periods`;
+  $("versionLine").textContent = `Version ${st.version} · ${count(data.temps.length, "reading")} · ${count(data.periods.length, "period")}`;
   $("thermoLog").innerHTML = st.events.slice(-40).reverse().map((e) => `<li>${esc(new Date(e.t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" }))} · ${esc(e.m)}</li>`).join("") || "<li>Nothing yet</li>";
   // Readings taken before the thermometer's clock was set carry no usable date.
   const box = $("thermoReview"); box.innerHTML = ""; box.hidden = !reviewing.length;

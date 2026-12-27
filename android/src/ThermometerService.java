@@ -57,7 +57,8 @@ public final class ThermometerService extends Service {
         CLOCK = uuid("3031"), UNIT = uuid("3034"), CCC = uuid("2902");
     private static final String STATUS_CHANNEL = "listening", READING_CHANNEL = "readings";
     private static final int STATUS_ID = 1, READING_ID = 2;
-    private static final long SCAN_RESTART = 20 * 60_000L, AFTER_READING = 60_000L, AFTER_EMPTY = 20_000L;
+    private static final long SCAN_RESTART = 20 * 60_000L, AFTER_READING = 60_000L, AFTER_EMPTY = 20_000L,
+        AWAY = 90_000L, SETTLED = 5 * 60_000L, AFTER_SETTLED = 5 * 60_000L;
     static volatile String status = "Off";
     static volatile Runnable listener;
 
@@ -68,6 +69,8 @@ public final class ThermometerService extends Service {
     private PowerManager.WakeLock wake;
     private Session session;
     private boolean started;
+    private long lastContact = -AWAY, onSince;
+    private boolean newVisit;
 
     private static UUID uuid(String s) { return UUID.fromString("0000" + s + "-0000-1000-8000-00805f9b34fb"); }
 
@@ -169,7 +172,10 @@ public final class ThermometerService extends Service {
         main.removeCallbacks(rescan);
         stopScan();
         wake.acquire(60_000);
-        store.event("Thermometer turned on");
+        // It stays on for minutes and is re-checked for a finished reading; that is one visit, not many.
+        long now = SystemClock.elapsedRealtime();
+        newVisit = now - lastContact > AWAY + (now - onSince > SETTLED ? AFTER_SETTLED : 0);
+        if (newVisit) { onSince = now; store.event("Thermometer turned on"); }
         show("Thermometer found, connecting");
         session = new Session(device);
     }
@@ -193,7 +199,7 @@ public final class ThermometerService extends Service {
         private final Runnable stalled = () -> {
             if (!received.isEmpty() && attempts < 3) { received.clear(); fetch(); return; }
             if (!received.isEmpty()) { save(); store.event("Got " + received.size() + " of " + received.get(0).total + " stored readings; the rest stay on the thermometer"); }
-            else store.event("No reading waiting");
+            else if (newVisit) store.event("No finished reading yet");
             finish();
         };
 
@@ -201,7 +207,7 @@ public final class ThermometerService extends Service {
             main.post(() -> {
                 if (closed) return;
                 if (state == BluetoothProfile.STATE_CONNECTED && code == BluetoothGatt.GATT_SUCCESS) {
-                    store.event("Connected");
+                    if (newVisit) store.event("Connected");
                     show("Connected to the thermometer");
                     connectedAt = SystemClock.elapsedRealtime();
                     if (!gatt.discoverServices()) end("Could not read the thermometer", AFTER_EMPTY);
@@ -288,7 +294,7 @@ public final class ThermometerService extends Service {
                     if (acknowledging) {
                         if (Protocol.accepted(s)) store.forgetSeen(); else store.event("Thermometer kept its copy (" + s + ")");
                         finish();
-                    } else if (received.isEmpty()) { main.removeCallbacks(stalled); store.event("No reading waiting"); finish(); }
+                    } else if (received.isEmpty()) { main.removeCallbacks(stalled); if (newVisit) store.event("No finished reading yet"); finish(); }
                 }
             });
         }
@@ -322,12 +328,14 @@ public final class ThermometerService extends Service {
         }
         void end(String why, long delay) {
             if (closed) return;
-            store.event(why);
+            if (!finishing || newVisit) store.event(why);
+            lastContact = SystemClock.elapsedRealtime();
             close();
             session = null;
             if (wake.isHeld()) wake.release();
             show("Listening for the thermometer");
-            main.postDelayed(rescan, delay);
+            // Left on for a while: check less often so reconnecting doesn't keep it awake.
+            main.postDelayed(rescan, lastContact - onSince > SETTLED ? Math.max(delay, AFTER_SETTLED) : delay);
         }
         void close() { closed = true; main.removeCallbacks(timeout); main.removeCallbacks(stalled); if (gatt != null) { gatt.disconnect(); gatt.close(); } }
     }
