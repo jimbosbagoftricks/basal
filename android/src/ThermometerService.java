@@ -191,7 +191,7 @@ public final class ThermometerService extends Service {
     // ---- backup ----
     private final ExecutorService backups = Executors.newSingleThreadExecutor();
     private void backUp(int attempt) {
-        if (!Backup.configured(store)) return;
+        if (backups.isShutdown() || !Backup.configured(store)) return;
         PowerManager.WakeLock lock = ((PowerManager) getSystemService(POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "basal:backup");
         lock.acquire(60_000);
         backups.execute(() -> {
