@@ -1,6 +1,6 @@
 import { analyze, today, ymd, addDays, diffDays, inPeriod, sortedPeriods, DEFAULT_LUTEAL } from "./cycle.js";
 
-const VERSION = "0.6.1";
+const VERSION = "0.6.2";
 const KEY = "basal-data-v1";
 const native = window.BasalNative || null; // present only inside the Android app
 const $ = (id) => document.getElementById(id);

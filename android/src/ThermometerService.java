@@ -61,7 +61,7 @@ public final class ThermometerService extends Service {
     private static final String STATUS_CHANNEL = "listening", READING_CHANNEL = "readings", ALERT_CHANNEL = "problems";
     private static final int STATUS_ID = 1, READING_ID = 2, ALERT_ID = 3;
     private static final long SCAN_RESTART = 20 * 60_000L, AFTER_READING = 60_000L, AFTER_EMPTY = 20_000L,
-        AWAY = 90_000L, SETTLED = 5 * 60_000L, AFTER_SETTLED = 5 * 60_000L;
+        AWAY = 90_000L, FOUND_AT_ONCE = 30_000L, SETTLED = 5 * 60_000L, AFTER_SETTLED = 5 * 60_000L;
     private static final long[] BACKUP_RETRY = {60_000L, 10 * 60_000L, 30 * 60_000L, 60 * 60_000L};
     static volatile String status = "Off", problem = "";
     static volatile Runnable listener;
@@ -73,7 +73,7 @@ public final class ThermometerService extends Service {
     private PowerManager.WakeLock wake;
     private Session session;
     private boolean started;
-    private long lastContact = -AWAY, onSince;
+    private long lastContact = -AWAY, onSince, scanSince;
     private boolean newVisit;
 
     private static UUID uuid(String s) { return UUID.fromString("0000" + s + "-0000-1000-8000-00805f9b34fb"); }
@@ -173,6 +173,7 @@ public final class ThermometerService extends Service {
     private void scan() {
         main.removeCallbacks(rescan);
         if (session != null) return;
+        if (scanner == null) scanSince = SystemClock.elapsedRealtime(); // renewing a running scan keeps its start
         stopScan();
         if (adapter == null || !adapter.isEnabled()) { bluetoothOff(); return; }
         scanner = adapter.getBluetoothLeScanner();
@@ -269,7 +270,8 @@ public final class ThermometerService extends Service {
         wake.acquire(60_000);
         // It stays on for minutes and is re-checked for a finished reading; that is one visit, not many.
         long now = SystemClock.elapsedRealtime();
-        newVisit = now - lastContact > AWAY + (now - onSince > SETTLED ? AFTER_SETTLED : 0);
+        // Left on, it is found again within seconds of listening; found later, it was off in between.
+        newVisit = now - scanSince > FOUND_AT_ONCE || now - lastContact > AWAY + (now - onSince > SETTLED ? AFTER_SETTLED : 0);
         if (newVisit) { onSince = now; store.event("Thermometer turned on"); }
         show("Thermometer found, connecting");
         session = new Session(device);
