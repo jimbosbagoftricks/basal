@@ -15,6 +15,9 @@
  * @OnlyCurrentDoc  (asks Google for access to this one spreadsheet, not all of them)
  */
 
+// Paste the Web app URL here after deploying (Deploy → Manage deployments). It is not secret; the key is.
+// ScriptApp.getService().getUrl() is not used because, from a menu, it returns an address the phone cannot open.
+const WEB_APP_URL = "";
 const RAW_SHEET = "_raw";
 const CHUNK = 40000; // stay under the 50,000-character cell limit
 
@@ -42,11 +45,10 @@ function resetKey() {
 
 function showBackupLink() {
   const key = PropertiesService.getScriptProperties().getProperty("BASAL_KEY");
-  // Workspace accounts get a domain-only address here; the phone needs the public one.
-  const url = (ScriptApp.getService().getUrl() || "").replace(/\/a\/[^/]+\/macros\//, "/macros/");
+  const url = WEB_APP_URL;
   const ui = SpreadsheetApp.getUi();
   if (!key) return ui.alert("Run setup() from Extensions → Apps Script first.");
-  if (!url) return ui.alert("Deploy first: Deploy → New deployment → Web app (Execute as: Me, Who has access: Anyone).");
+  if (!url) return ui.alert("Deploy first: Deploy → New deployment → Web app (Execute as: Me, Who has access: Anyone), then paste its URL into WEB_APP_URL in the script.");
   const link = url + "?key=" + key;
   const setupLink = "https://jimbosbagoftricks.github.io/basal/#backup=" + encodeURIComponent(link);
   const html = HtmlService.createHtmlOutput(

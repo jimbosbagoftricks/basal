@@ -46,6 +46,7 @@ Setup, once:
 1. Open the Sheet → **Extensions → Apps Script**, replace `Code.gs` with this repo's file, then save.
 2. Select `setup` in the function menu and click **Run**, then approve the permissions.
 3. **Deploy → New deployment → Web app**: *Execute as* **Me**, *Who has access* **Anyone**, then click **Deploy**.
+   Paste the Web app URL it shows into `WEB_APP_URL` at the top of the script and save.
 4. Reload the Sheet and choose **Basal → Show backup link**. Open the setup link on the phone in Chrome,
    or paste the backup link into ⚙ → Cloud backup.
 
